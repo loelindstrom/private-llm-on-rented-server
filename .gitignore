@@ -1,7 +1,11 @@
 .agents
 .codex
 .env
+.venv/
 config/local.env
 state/
 bin/runpodctl
 .runpod-home/
+.vast-config/
+.vast-cache/
+bin/vastai
