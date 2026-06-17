@@ -1,182 +1,179 @@
 # Private AI Chats
 
-Local chat history, cloud GPU inference on demand.
+Local chat history, cloud GPU inference only when you need it.
 
-## Shape of the setup
+This repo runs Open WebUI locally and connects it to a temporary cloud Ollama
+server through an SSH tunnel. Your chats stay in your local Docker volume; the
+GPU server can be destroyed when you are done.
 
-- Open WebUI runs locally and keeps chat data in a Docker volume.
-- The UI points to `http://host.docker.internal:11435`.
-- `scripts/start-ai.sh` starts a cloud Ollama server, pulls a model, and opens an SSH tunnel.
-- `scripts/stop-ai.sh` closes the tunnel and terminates the cloud instance.
+## What You Get
 
-## First-time local UI setup
+- Local Open WebUI at `http://localhost:3000`
+- Cloud Ollama on RunPod or Vast.ai
+- Private SSH tunnel on local port `11435`
+- Simple scripts to start, stop, and pull models
 
-1. Start the local UI:
+## Requirements
 
-   ```bash
-   docker compose up -d open-webui
-   ```
+- Docker with the Compose plugin
+- `ssh`, `curl`, and `jq`
+- One cloud provider CLI:
+  - RunPod: install `runpodctl`
+  - Vast.ai: install `vastai`, for example with `python3 -m pip install vastai`
 
-2. Open:
+Provider CLIs can be installed globally or placed in `bin/` locally. The `bin/`
+directory is ignored by git.
 
-   ```text
-   http://localhost:3000
-   ```
+## Start The Local UI
 
-Open WebUI is configured by `compose.yaml` to use:
+```bash
+docker compose up -d
+```
+
+Open:
+
+```text
+http://localhost:3000
+```
+
+Open WebUI is configured to call:
 
 ```text
 http://host.docker.internal:11435
 ```
 
-When the cloud tunnel is down, model calls will fail but your old chats remain available.
-
-## RunPod setup
-
-The workspace includes a local `runpodctl` binary in `bin/runpodctl`.
-
-1. Authenticate RunPod:
-
-   ```bash
-   scripts/runpod-doctor.sh
-   ```
-
-   Paste your RunPod API key into that terminal prompt. The key is stored under `.runpod-home/`, which is ignored by git.
-
-Templates are optional. The default scripts create a pod directly from the configured RunPod image, install/start Ollama over SSH, and keep Ollama private behind the SSH tunnel.
+When no cloud tunnel is running, model calls fail, but old chats remain visible.
 
 ## Profiles
 
-Configs live in `config/*.env`.
+Profiles live in `config/*.env`.
 
-- `runpod-light`: RTX 4090, good default for 8B-14B models.
-- `runpod-heavy`: H100 80GB, intended for Llama 3.3 70B class models.
-- `vast-light`: automated Vast.ai rental for RTX 4090 class light runs.
-- `vast-heavy`: automated Vast.ai rental for >=70 GB VRAM heavy runs.
-- `vast-manual`: use a Vast.ai instance you rented yourself, then paste SSH details into the config.
-- `local`: default alias for the light RunPod setup.
-- `heavy`: backward-compatible alias for the old heavy RunPod setup.
-
-Open WebUI has one configured Ollama URL, so run one cloud tunnel at a time on local port `11435`.
-
-## Daily use
-
-Light profile, RTX 4090, default:
-
-```bash
-scripts/start-ai.sh
+```text
+runpod-light   RTX 4090 class, good for 8B-14B models
+runpod-heavy   H100 80GB class, intended for 70B models
+vast-light     RTX 4090 class on Vast.ai
+vast-heavy     >=70 GB VRAM offers on Vast.ai
 ```
 
-Equivalent named profile:
+Use one running profile at a time. Open WebUI expects one Ollama tunnel on local
+port `11435`.
+
+## First-Time Provider Setup
+
+RunPod:
 
 ```bash
-scripts/start-ai.sh --profile runpod-light
+scripts/runpod-doctor.sh
 ```
 
-Heavy profile, H100 80GB, Llama 3.3 70B:
+Vast.ai:
 
 ```bash
-scripts/start-ai.sh --profile runpod-heavy
+scripts/vast-doctor.sh --profile vast-light
 ```
 
-Equivalent explicit form:
+Check local requirements for a profile:
 
 ```bash
-AI_CONFIG=config/runpod-heavy.env scripts/start-ai.sh
+scripts/doctor.sh --profile vast-light
 ```
 
-This creates a RunPod pod, waits for SSH info, pulls `OLLAMA_MODEL`, and opens the local tunnel.
+Secrets and local state are stored in ignored directories such as
+`.runpod-home/`, `.vast-config/`, `.vast-cache/`, and `state/`.
 
-Stop:
+## Daily Use
 
-```bash
-scripts/stop-ai.sh
-```
-
-This closes the tunnel and deletes the RunPod pod.
-
-Switch/pull another model on the current pod:
-
-```bash
-scripts/switch-model.sh qwen2.5-coder:14b
-```
-
-Attach to an existing pod and reopen the tunnel:
-
-```bash
-scripts/attach-ai.sh
-```
-
-## Vast.ai automated mode
-
-Install the Vast CLI if needed:
-
-```bash
-pip install vastai
-```
-
-Authenticate once:
-
-```bash
-scripts/vast-doctor.sh
-```
-
-This stores the API key under `.vast-config/`, which is ignored by git.
-
-Preview matching offers:
-
-```bash
-scripts/vast-search.sh --profile vast-light
-scripts/vast-search.sh --profile vast-heavy
-```
-
-Start a Vast instance, wait for SSH, pull the model, and open the tunnel:
+Start a cloud server, pull the profile's configured model, and open the tunnel:
 
 ```bash
 scripts/start-ai.sh --profile vast-light
-scripts/start-ai.sh --profile vast-heavy
 ```
 
-Stop and destroy the Vast instance:
+Then chat in Open WebUI.
+
+Stop the tunnel and destroy the cloud instance:
 
 ```bash
 scripts/stop-ai.sh --profile vast-light
 ```
 
-Vast templates are optional. The automated profiles pass image/env/SSH settings directly to `vastai create instance`. If you want a saved template anyway:
+This is the important command for stopping hourly cloud billing.
+
+## Pull Another Model
+
+With a server already running:
 
 ```bash
-scripts/vast-create-template.sh --profile vast-light
+scripts/pull-model.sh --profile vast-light qwen2.5-coder:14b
 ```
 
-Then set `VAST_USE_TEMPLATE=1` in the matching config. The template hash is stored in `state/vast-template-hash`.
+The old script name still exists:
 
-## Vast.ai manual mode
+```bash
+scripts/switch-model.sh --profile vast-light qwen2.5-coder:14b
+```
 
-This keeps Vast support separate from the working RunPod automation.
+## Search Vast.ai Offers
 
-1. Rent a Vast.ai instance with SSH access and an Ollama-capable image, for example `vastai/ollama`.
-2. Copy `config/vast-manual.env` or edit it directly.
-3. Fill:
+Preview matching Vast.ai offers before renting:
 
-   ```bash
-   SSH_TARGET=root@your.vast.host
-   SSH_PORT=12345
-   SSH_IDENTITY_FILE=~/.ssh/your_key_if_needed
-   ```
+```bash
+scripts/search-offers.sh --profile vast-light
+scripts/search-offers.sh --profile vast-heavy
+```
 
-4. Start or attach the tunnel:
+Vast charges for GPU time, disk, and bandwidth. Large model downloads use
+bandwidth; normal text chat is usually tiny by comparison. Always destroy the
+instance when you are done.
 
-   ```bash
-   scripts/start-ai.sh --profile vast-manual
-   ```
+## Configuring Models And Hardware
 
-5. Stop the local tunnel when done:
+Edit the matching profile in `config/`.
 
-   ```bash
-   scripts/stop-ai.sh --profile vast-manual
-   ```
+The most common setting is:
 
-Unless `TERMINATE_COMMAND` is filled in `config/vast-manual.env`, stopping only closes the tunnel. You must stop or destroy the Vast instance in Vast's UI.
+```bash
+OLLAMA_MODEL=llama3.1:8b
+```
 
-On Vast, look for offers with good `inet_down` when downloading large models. A server showing 18 MB/s is about 144 Mbps; a 40-45 GB model can take roughly 40 minutes before retries or overhead.
+Model names should be valid Ollama model names. Check the model exists before
+starting an expensive server.
+
+For hardware, adjust provider-specific fields such as:
+
+```bash
+RUNPOD_GPU_ID='NVIDIA GeForce RTX 4090'
+VAST_SEARCH_QUERY='gpu_name=RTX_4090 num_gpus=1 rentable=true verified=true direct_port_count>=1 inet_down>=200 cuda_vers>=12.4 disk_space>=100'
+```
+
+For large models, prefer offers with enough VRAM and good download speed.
+
+## Script Reference
+
+Public scripts:
+
+```text
+scripts/start-ai.sh       start cloud server, pull model, open tunnel
+scripts/stop-ai.sh        close tunnel and destroy cloud server
+scripts/pull-model.sh     pull another model onto the running server
+scripts/search-offers.sh  list matching Vast.ai offers
+scripts/doctor.sh         check local tools for a profile
+```
+
+Provider setup helpers:
+
+```text
+scripts/runpod-doctor.sh
+scripts/vast-doctor.sh
+```
+
+Advanced/compatibility scripts are kept because they are useful while
+developing:
+
+```text
+scripts/attach-ai.sh
+scripts/switch-model.sh
+scripts/runpod-create-template.sh
+scripts/vast-create-template.sh
+scripts/vast-search.sh
+```
